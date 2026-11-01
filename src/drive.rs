@@ -26,11 +26,16 @@ pub mod ssr {
             .bearer_auth(access_token)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                tracing::error!("Drive API send error for deck folder {}: {}", deck_folder_id, e);
+                e.to_string()
+            })?;
 
         if !res.status().is_success() {
+            let status = res.status();
             let err = res.text().await.unwrap_or_default();
-            return Err(format!("Drive API list folders error: {}", err));
+            tracing::error!("Drive API error listing folders in {}: status={}, body={}", deck_folder_id, status, err);
+            return Err(format!("Drive API list folders error (status {}): {}", status, err));
         }
 
         let folder_list: DriveFileListResponse = res.json().await.map_err(|e| e.to_string())?;

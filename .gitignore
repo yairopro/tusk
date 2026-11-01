@@ -13,6 +13,7 @@ yarn-error.log*
 .env
 .env.*
 !.env.example
+.agents/plugins/render/mcp_config.json
 
 # IDEs & editors
 .idea/

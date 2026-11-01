@@ -62,21 +62,39 @@ mod ssr {
     pub async fn list_cards_handler(
         jar: PrivateCookieJar,
     ) -> Result<impl IntoResponse, (StatusCode, String)> {
-        let mut session = get_session(&jar)?;
+        let mut session = match get_session(&jar) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("list_cards_handler: unauthorized or missing session: {:?}", e);
+                return Err(e);
+            }
+        };
         let folder_id = match &session.selected_folder_id {
             Some(f) => f.clone(),
-            None => return Ok(Json(Vec::<CardSummary>::new())),
+            None => {
+                tracing::info!("list_cards_handler: no folder selected in session");
+                return Ok(Json(Vec::<CardSummary>::new()));
+            }
         };
 
-        let access_token = ensure_valid_access_token(&mut session)
-            .await
-            .map_err(|e| (StatusCode::UNAUTHORIZED, e))?;
+        let access_token = match ensure_valid_access_token(&mut session).await {
+            Ok(token) => token,
+            Err(e) => {
+                tracing::error!("list_cards_handler: token validation/refresh failed: {}", e);
+                return Err((StatusCode::UNAUTHORIZED, e));
+            }
+        };
 
         let client = Client::new();
-        let cards = list_flashcard_folders(&client, &access_token, &folder_id)
-            .await
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        let cards = match list_flashcard_folders(&client, &access_token, &folder_id).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!("list_cards_handler: failed listing cards for folder {}: {}", folder_id, e);
+                return Err((StatusCode::INTERNAL_SERVER_ERROR, e));
+            }
+        };
 
+        tracing::info!("list_cards_handler: successfully loaded {} cards for folder {}", cards.len(), folder_id);
         Ok(Json(cards))
     }
 
