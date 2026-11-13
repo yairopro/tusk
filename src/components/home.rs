@@ -1,7 +1,15 @@
 use leptos::*;
 use leptos_router::*;
 
+use crate::components::ReconnectDriveNotice;
 use crate::models::{AuthStatus, CardSummary};
+
+#[derive(Clone, Debug, PartialEq)]
+enum CardsLoadResult {
+    Loaded(Vec<CardSummary>),
+    Unauthorized,
+    Error,
+}
 
 #[component]
 pub fn HomePage() -> impl IntoView {
@@ -23,11 +31,20 @@ pub fn HomePage() -> impl IntoView {
     let cards_res = create_local_resource(
         move || sync_trigger.get(),
         |_| async move {
-            let resp = gloo_net::http::Request::get("/api/cards").send().await.ok()?;
+            let resp = match gloo_net::http::Request::get("/api/cards").send().await {
+                Ok(r) => r,
+                Err(_) => return CardsLoadResult::Error,
+            };
+            if resp.status() == 401 {
+                return CardsLoadResult::Unauthorized;
+            }
             if resp.ok() {
-                resp.json::<Vec<CardSummary>>().await.ok()
+                match resp.json::<Vec<CardSummary>>().await {
+                    Ok(cards) => CardsLoadResult::Loaded(cards),
+                    Err(_) => CardsLoadResult::Error,
+                }
             } else {
-                None
+                CardsLoadResult::Error
             }
         },
     );
@@ -37,10 +54,15 @@ pub fn HomePage() -> impl IntoView {
             <Suspense fallback=move || view! { <div class="text-slate-400">"Loading..."</div> }>
                 {move || {
                     let auth = auth_res.get().flatten();
+                    let auth_expired = auth.as_ref().map(|a| a.auth_expired).unwrap_or(false);
                     let is_authed = auth.as_ref().map(|a| a.is_authenticated).unwrap_or(false);
                     let folder_name = auth.as_ref().and_then(|a| a.selected_folder_name.clone());
 
-                    if !is_authed {
+                    if auth_expired {
+                        view! {
+                            <ReconnectDriveNotice />
+                        }.into_view()
+                    } else if !is_authed {
                         view! {
                             <div class="text-center py-20 px-4 rounded-2xl bg-slate-900/40 border border-slate-800">
                                 <h1 class="text-3xl font-extrabold text-white tracking-tight mb-3">
@@ -98,9 +120,9 @@ pub fn HomePage() -> impl IntoView {
 
                                 <Suspense fallback=move || view! { <div class="text-slate-500 py-12 text-center">"Loading cards from Google Drive..."</div> }>
                                     {move || {
-                                        cards_res.get().map(|cards_opt| {
-                                            match cards_opt {
-                                                Some(cards) if !cards.is_empty() => {
+                                        cards_res.get().map(|cards_result| {
+                                            match cards_result {
+                                                CardsLoadResult::Loaded(cards) if !cards.is_empty() => {
                                                     let count = cards.len();
                                                     view! {
                                                         <div class="space-y-4">
@@ -141,7 +163,7 @@ pub fn HomePage() -> impl IntoView {
                                                         </div>
                                                     }.into_view()
                                                 }
-                                                Some(_) => {
+                                                CardsLoadResult::Loaded(_) => {
                                                     view! {
                                                         <div class="text-center py-16 rounded-xl bg-slate-900/30 border border-slate-800">
                                                             <p class="text-slate-400 text-sm mb-4">"No markdown cards found in this folder."</p>
@@ -154,7 +176,12 @@ pub fn HomePage() -> impl IntoView {
                                                         </div>
                                                     }.into_view()
                                                 }
-                                                None => {
+                                                CardsLoadResult::Unauthorized => {
+                                                    view! {
+                                                        <ReconnectDriveNotice />
+                                                    }.into_view()
+                                                }
+                                                CardsLoadResult::Error => {
                                                     view! {
                                                         <div class="text-rose-400 text-sm py-4">"Failed to load cards. Check folder permissions."</div>
                                                     }.into_view()

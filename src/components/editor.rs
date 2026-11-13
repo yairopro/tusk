@@ -2,7 +2,8 @@ use leptos::*;
 use leptos_router::*;
 use wasm_bindgen::JsCast;
 
-use crate::models::{Card, CardType, SaveTextCardRequest};
+use crate::components::ReconnectDriveNotice;
+use crate::models::{AuthStatus, Card, CardType, SaveTextCardRequest};
 
 fn render_markdown(md: &str) -> String {
     let mut options = pulldown_cmark::Options::empty();
@@ -32,14 +33,34 @@ pub fn EditorPage() -> impl IntoView {
     let (is_saving, set_is_saving) = create_signal(false);
     let (save_message, set_save_message) = create_signal(Option::<String>::None);
     let (active_tab, set_active_tab) = create_signal("edit"); // "edit" or "preview"
+    let (auth_expired, set_auth_expired) = create_signal(false);
+
+    let _auth_res = create_local_resource(
+        || (),
+        move |_| async move {
+            let resp = gloo_net::http::Request::get("/api/auth/status")
+                .send()
+                .await
+                .ok()?;
+            let status = resp.json::<AuthStatus>().await.ok()?;
+            if status.auth_expired {
+                set_auth_expired.set(true);
+            }
+            Some(status)
+        },
+    );
 
     // Load existing card if editing
     let existing_card = create_local_resource(
         move || card_id(),
-        |id_opt| async move {
+        move |id_opt| async move {
             let id = id_opt?;
             let url = format!("/api/cards/{}", id);
             let resp = gloo_net::http::Request::get(&url).send().await.ok()?;
+            if resp.status() == 401 {
+                set_auth_expired.set(true);
+                return None;
+            }
             if resp.ok() {
                 resp.json::<Card>().await.ok()
             } else {
@@ -97,7 +118,12 @@ pub fn EditorPage() -> impl IntoView {
         if let Some(id) = card_id() {
             spawn_local(async move {
                 let url = format!("/api/cards/{}", id);
-                let _ = gloo_net::http::Request::delete(&url).send().await;
+                if let Ok(resp) = gloo_net::http::Request::delete(&url).send().await {
+                    if resp.status() == 401 {
+                        set_auth_expired.set(true);
+                        return;
+                    }
+                }
                 if let Some(window) = web_sys::window() {
                     let _ = window.location().set_href("/");
                 }
@@ -131,6 +157,9 @@ pub fn EditorPage() -> impl IntoView {
                     Ok(r) => match r.send().await {
                         Ok(resp) if resp.ok() => {
                             set_save_message.set(Some("Saved successfully to Google Drive!".to_string()));
+                        }
+                        Ok(resp) if resp.status() == 401 => {
+                            set_auth_expired.set(true);
                         }
                         _ => {
                             set_save_message.set(Some("Failed to save card. Check folder selection.".to_string()));
@@ -176,6 +205,9 @@ pub fn EditorPage() -> impl IntoView {
                     Ok(r) => match r.send().await {
                         Ok(res) if res.ok() => {
                             set_save_message.set(Some("Saved media card successfully to Google Drive!".to_string()));
+                        }
+                        Ok(res) if res.status() == 401 => {
+                            set_auth_expired.set(true);
                         }
                         _ => {
                             set_save_message.set(Some("Failed to upload media. Check folder selection.".to_string()));
@@ -238,6 +270,12 @@ pub fn EditorPage() -> impl IntoView {
                     }}
                 </div>
             </div>
+
+            {move || if auth_expired.get() {
+                view! { <ReconnectDriveNotice /> }.into_view()
+            } else {
+                view! { <></> }.into_view()
+            }}
 
             {move || save_message.get().map(|msg| {
                 let is_ok = msg.contains("success");

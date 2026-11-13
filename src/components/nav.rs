@@ -65,6 +65,17 @@ pub fn Nav() -> impl IntoView {
                                             </div>
                                         }.into_view()
                                     }
+                                    Some(status) if status.auth_expired => {
+                                        view! {
+                                            <a
+                                                href="/api/auth/login"
+                                                rel="external"
+                                                class="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-slate-950 bg-teal-400 hover:bg-teal-300 rounded-lg shadow-sm transition"
+                                            >
+                                                <span>"Reconnect Google"</span>
+                                            </a>
+                                        }.into_view()
+                                    }
                                     _ => {
                                         view! {
                                             <a

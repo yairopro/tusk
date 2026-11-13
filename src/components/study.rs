@@ -1,7 +1,8 @@
 use leptos::*;
 use rand::seq::SliceRandom;
 
-use crate::models::{Card, CardSummary, CardType};
+use crate::components::ReconnectDriveNotice;
+use crate::models::{AuthStatus, Card, CardSummary, CardType};
 
 fn render_markdown(md: &str) -> String {
     let mut options = pulldown_cmark::Options::empty();
@@ -15,10 +16,31 @@ fn render_markdown(md: &str) -> String {
 
 #[component]
 pub fn StudyPage() -> impl IntoView {
+    let (auth_expired, set_auth_expired) = create_signal(false);
+
+    let _auth_res = create_local_resource(
+        || (),
+        move |_| async move {
+            let resp = gloo_net::http::Request::get("/api/auth/status")
+                .send()
+                .await
+                .ok()?;
+            let status = resp.json::<AuthStatus>().await.ok()?;
+            if status.auth_expired {
+                set_auth_expired.set(true);
+            }
+            Some(status)
+        },
+    );
+
     let card_summaries = create_local_resource(
         || (),
-        |_| async move {
+        move |_| async move {
             let resp = gloo_net::http::Request::get("/api/cards").send().await.ok()?;
+            if resp.status() == 401 {
+                set_auth_expired.set(true);
+                return None;
+            }
             if resp.ok() {
                 resp.json::<Vec<CardSummary>>().await.ok()
             } else {
@@ -44,10 +66,14 @@ pub fn StudyPage() -> impl IntoView {
     // Resource for currently picked card
     let active_card = create_resource(
         move || current_card_id.get(),
-        |id_opt| async move {
+        move |id_opt| async move {
             let id = id_opt?;
             let url = format!("/api/cards/{}", id);
             let resp = gloo_net::http::Request::get(&url).send().await.ok()?;
+            if resp.status() == 401 {
+                set_auth_expired.set(true);
+                return None;
+            }
             if resp.ok() {
                 resp.json::<Card>().await.ok()
             } else {
@@ -84,9 +110,13 @@ pub fn StudyPage() -> impl IntoView {
                 </div>
             </div>
 
-            <Suspense fallback=move || view! { <div class="text-slate-500 py-24 text-center">"Drawing a card..."</div> }>
-                {move || {
-                    match active_card.get() {
+            {move || if auth_expired.get() {
+                view! { <ReconnectDriveNotice /> }.into_view()
+            } else {
+                view! {
+                    <Suspense fallback=move || view! { <div class="text-slate-500 py-24 text-center">"Drawing a card..."</div> }>
+                        {move || {
+                            match active_card.get() {
                         Some(Some(card)) => {
                             let icon = card.card_type.icon();
                             let label = card.card_type.label();
@@ -163,7 +193,9 @@ pub fn StudyPage() -> impl IntoView {
                         }.into_view(),
                     }
                 }}
-            </Suspense>
+                    </Suspense>
+                }.into_view()
+            }}
         </div>
     }
 }

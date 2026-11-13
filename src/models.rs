@@ -63,6 +63,8 @@ pub struct CardSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthStatus {
     pub is_authenticated: bool,
+    #[serde(default)]
+    pub auth_expired: bool,
     pub selected_folder_id: Option<String>,
     pub selected_folder_name: Option<String>,
     pub google_api_key: String,
