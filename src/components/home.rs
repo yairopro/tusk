@@ -110,6 +110,12 @@ pub fn HomePage() -> impl IntoView {
                                             <span>"Sync Cards"</span>
                                         </button>
                                         <A
+                                            href="/editor"
+                                            class="hidden sm:inline-flex px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-lg bg-slate-800 hover:bg-slate-700 text-teal-300 border border-teal-500/30 transition items-center gap-1.5"
+                                        >
+                                            <span>"+ New Card"</span>
+                                        </A>
+                                        <A
                                             href="/study"
                                             class="px-5 py-2 text-sm font-bold rounded-lg bg-teal-400 hover:bg-teal-300 text-slate-950 transition shadow-sm"
                                         >
@@ -117,6 +123,13 @@ pub fn HomePage() -> impl IntoView {
                                         </A>
                                     </div>
                                 </div>
+
+                                <A
+                                    href="/editor"
+                                    class="fixed bottom-6 right-6 z-40 sm:hidden flex items-center justify-center w-14 h-14 rounded-full bg-teal-400 text-slate-950 font-bold text-2xl shadow-lg shadow-teal-500/30 active:scale-95 transition"
+                                >
+                                    "+"
+                                </A>
 
                                 <Suspense fallback=move || view! { <div class="text-slate-500 py-12 text-center">"Loading cards from Google Drive..."</div> }>
                                     {move || {

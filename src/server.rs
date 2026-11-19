@@ -159,11 +159,18 @@ mod ssr {
         Json(req): Json<SaveTextCardRequest>,
     ) -> Result<(PrivateCookieJar, impl IntoResponse), (StatusCode, String)> {
         let mut session = get_session(&jar)?;
-        let deck_folder_id = session
-            .selected_folder_id
-            .as_ref()
-            .ok_or_else(|| (StatusCode::BAD_REQUEST, "No folder selected".to_string()))?
-            .clone();
+
+        // deck_folder_id is only needed when creating a new card (folder_id is None).
+        // When editing an existing card, save_text_card uses the provided folder_id directly.
+        let deck_folder_id = if req.folder_id.is_some() {
+            session.selected_folder_id.clone().unwrap_or_default()
+        } else {
+            session
+                .selected_folder_id
+                .as_ref()
+                .ok_or_else(|| (StatusCode::BAD_REQUEST, "No folder selected".to_string()))?
+                .clone()
+        };
 
         let access_token = ensure_valid_access_token(&mut session)
             .await
@@ -192,11 +199,6 @@ mod ssr {
         mut multipart: axum::extract::Multipart,
     ) -> Result<(PrivateCookieJar, impl IntoResponse), (StatusCode, String)> {
         let mut session = get_session(&jar)?;
-        let deck_folder_id = session
-            .selected_folder_id
-            .as_ref()
-            .ok_or_else(|| (StatusCode::BAD_REQUEST, "No folder selected".to_string()))?
-            .clone();
 
         let access_token = ensure_valid_access_token(&mut session)
             .await
@@ -252,6 +254,17 @@ mod ssr {
         if file_bytes.is_empty() {
             return Err((StatusCode::BAD_REQUEST, "No file uploaded".to_string()));
         }
+
+        // deck_folder_id is only needed when creating a new card (folder_id is None).
+        let deck_folder_id = if folder_id.is_some() {
+            session.selected_folder_id.clone().unwrap_or_default()
+        } else {
+            session
+                .selected_folder_id
+                .as_ref()
+                .ok_or_else(|| (StatusCode::BAD_REQUEST, "No folder selected".to_string()))?
+                .clone()
+        };
 
         let client = Client::new();
         let saved_folder_id = save_media_card(
