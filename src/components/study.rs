@@ -101,12 +101,7 @@ pub fn StudyPage() -> impl IntoView {
                     <p class="text-xs text-slate-400">"Single-sided review from your Google Drive deck"</p>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button
-                        on:click=move |_| pick_next_card()
-                        class="px-4 py-2 text-xs font-semibold rounded-lg bg-teal-400 hover:bg-teal-300 text-slate-950 transition flex items-center gap-1.5 shadow-sm"
-                    >
-                        <span>"Next Card 🎲"</span>
-                    </button>
+
                 </div>
             </div>
 
@@ -193,7 +188,7 @@ pub fn StudyPage() -> impl IntoView {
                                     <div class="flex items-center justify-center gap-4 pt-2">
                                         <button
                                             on:click=move |_| pick_next_card()
-                                            class="px-6 py-2.5 text-xs font-bold rounded-xl bg-teal-400 hover:bg-teal-300 text-slate-950 transition shadow-md shadow-teal-500/10"
+                                            class="px-8 py-3.5 text-sm font-bold rounded-xl bg-teal-400 hover:bg-teal-300 text-slate-950 transition shadow-md shadow-teal-500/10"
                                         >
                                             "Next Random Card →"
                                         </button>
