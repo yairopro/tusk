@@ -21,6 +21,7 @@ pub fn FolderPicker(
     #[prop(optional)] client_id: String,
     current_folder_name: Option<String>,
     on_folder_selected: Callback<()>,
+    #[prop(optional)] on_open: Option<Callback<()>>,
 ) -> impl IntoView {
     let _ = (&api_key, &client_id);
 
@@ -72,6 +73,9 @@ pub fn FolderPicker(
     );
 
     let open_modal = move |_| {
+        if let Some(cb) = on_open {
+            cb.call(());
+        }
         set_error_msg.set(None);
         set_show_new_folder_input.set(false);
         set_new_folder_name.set(String::new());
@@ -179,35 +183,33 @@ pub fn FolderPicker(
         });
     };
 
-    view! {
-        <div class="flex items-center gap-2">
-            {match current_folder_name {
-                Some(name) => view! {
-                    <span class="text-xs sm:text-sm font-medium text-emerald-400 bg-emerald-950/60 border border-emerald-800/80 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg flex items-center gap-1.5 max-w-[140px] sm:max-w-xs truncate">
-                        <span>"📁"</span>
-                        <span class="truncate">{name}</span>
-                    </span>
-                }.into_view(),
-                None => view! {
-                    <span class="text-xs sm:text-sm text-amber-400 bg-amber-950/50 border border-amber-800/60 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg whitespace-nowrap">
-                        "No folder"
-                    </span>
-                }.into_view(),
-            }}
+    let (button_label, button_classes) = match current_folder_name {
+        Some(name) => (
+            name,
+            "w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg text-emerald-400 bg-emerald-950/60 hover:bg-emerald-950/80 border border-emerald-800/80 transition text-left",
+        ),
+        None => (
+            "Select folder".to_string(),
+            "w-full flex items-center gap-2.5 px-3 py-2.5 text-sm font-medium rounded-lg text-amber-400 bg-amber-950/50 hover:bg-amber-950/80 border border-amber-800/60 transition text-left",
+        ),
+    };
 
+    view! {
+        <div>
             <button
+                type="button"
                 on:click=open_modal
-                class="px-3 py-1 sm:py-1.5 text-xs sm:text-sm font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5 whitespace-nowrap"
+                class=button_classes
             >
-                <span>"📁"</span>
-                <span class="hidden sm:inline">"Change Folder"</span>
-                <span class="sm:hidden">"Change"</span>
+                <span class="shrink-0">"📁"</span>
+                <span class="truncate">{button_label}</span>
             </button>
 
-            // Modal / Bottom Sheet
-            {move || if is_open.get() {
-                view! {
-                    <div class="fixed inset-0 z-[100] flex flex-col justify-end md:justify-center items-center md:p-4 bg-slate-950/80 backdrop-blur-sm">
+            // Modal / Bottom Sheet rendered via Portal so aside transform/backdrop-blur doesn't trap fixed positioning
+            <Portal>
+                {move || if is_open.get() {
+                    view! {
+                        <div class="fixed inset-0 z-[100] flex flex-col justify-end md:justify-center items-center md:p-4 bg-slate-950/80 backdrop-blur-sm">
                         // Backdrop click dismiss
                         <div
                             class="absolute inset-0"
@@ -396,10 +398,11 @@ pub fn FolderPicker(
                             </div>
                         </div>
                     </div>
-                }.into_view()
-            } else {
-                view! { <div></div> }.into_view()
-            }}
+                    }.into_view()
+                } else {
+                    view! { <div></div> }.into_view()
+                }}
+            </Portal>
         </div>
     }
 }
