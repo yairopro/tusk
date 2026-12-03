@@ -15,10 +15,17 @@ fn render_markdown(md: &str) -> String {
     html_output
 }
 
+#[derive(serde::Deserialize)]
+struct SaveCardResponse {
+    id: String,
+}
+
 #[component]
 pub fn EditorPage() -> impl IntoView {
     let params = use_params_map();
     let card_id = move || params.with(|p| p.get("id").cloned());
+    let query = use_query_map();
+    let navigate = use_navigate();
 
     let (title, set_title) = create_signal(String::new());
     let (card_mode, set_card_mode) = create_signal("text"); // "text" or "media"
@@ -32,7 +39,12 @@ pub fn EditorPage() -> impl IntoView {
 
     let (is_saving, set_is_saving) = create_signal(false);
     let (save_message, set_save_message) = create_signal(Option::<String>::None);
-    let (active_tab, set_active_tab) = create_signal("edit"); // "edit" or "preview"
+    let initial_tab = if query.with_untracked(|q| q.get("tab").map(|t| t == "preview").unwrap_or(false)) {
+        "preview"
+    } else {
+        "edit"
+    };
+    let (active_tab, set_active_tab) = create_signal(initial_tab);
     let (auth_expired, set_auth_expired) = create_signal(false);
 
     let _auth_res = create_local_resource(
@@ -146,26 +158,34 @@ pub fn EditorPage() -> impl IntoView {
                 title: t,
                 content: text_content.get(),
             };
+            let navigate = navigate.clone();
 
             spawn_local(async move {
                 let resp = gloo_net::http::Request::post("/api/cards/save")
                     .header("Content-Type", "application/json")
                     .json(&req);
 
-                set_is_saving.set(false);
                 match resp {
                     Ok(r) => match r.send().await {
                         Ok(resp) if resp.ok() => {
+                            set_is_saving.set(false);
                             set_save_message.set(Some("Saved successfully to Google Drive!".to_string()));
+                            if let Ok(data) = resp.json::<SaveCardResponse>().await {
+                                set_active_tab.set("preview");
+                                navigate(&format!("/editor/{}?tab=preview", data.id), Default::default());
+                            }
                         }
                         Ok(resp) if resp.status() == 401 => {
+                            set_is_saving.set(false);
                             set_auth_expired.set(true);
                         }
                         _ => {
+                            set_is_saving.set(false);
                             set_save_message.set(Some("Failed to save card. Check folder selection.".to_string()));
                         }
                     },
                     Err(_) => {
+                        set_is_saving.set(false);
                         set_save_message.set(Some("Error creating request.".to_string()));
                     }
                 }
@@ -196,24 +216,32 @@ pub fn EditorPage() -> impl IntoView {
                 let _ = form_data.append_with_blob_and_filename("file", &file, &file.name());
             }
 
+            let navigate = navigate.clone();
             spawn_local(async move {
                 let resp = gloo_net::http::Request::post("/api/cards/upload")
                     .body(form_data);
 
-                set_is_saving.set(false);
                 match resp {
                     Ok(r) => match r.send().await {
                         Ok(res) if res.ok() => {
+                            set_is_saving.set(false);
                             set_save_message.set(Some("Saved media card successfully to Google Drive!".to_string()));
+                            if let Ok(data) = res.json::<SaveCardResponse>().await {
+                                set_active_tab.set("preview");
+                                navigate(&format!("/editor/{}?tab=preview", data.id), Default::default());
+                            }
                         }
                         Ok(res) if res.status() == 401 => {
+                            set_is_saving.set(false);
                             set_auth_expired.set(true);
                         }
                         _ => {
+                            set_is_saving.set(false);
                             set_save_message.set(Some("Failed to upload media. Check folder selection.".to_string()));
                         }
                     },
                     Err(_) => {
+                        set_is_saving.set(false);
                         set_save_message.set(Some("Error initiating file upload.".to_string()));
                     }
                 }
@@ -292,6 +320,7 @@ pub fn EditorPage() -> impl IntoView {
             })}
 
             <form on:submit=on_submit class="space-y-6">
+                <fieldset disabled=move || is_saving.get() class="space-y-6 disabled:opacity-60">
                 // Card Title (Folder Name)
                 <div>
                     <label class="block text-xs font-semibold text-slate-300 mb-1">
@@ -471,6 +500,7 @@ pub fn EditorPage() -> impl IntoView {
                         </button>
                     </div>
                 </div>
+                </fieldset>
             </form>
         </div>
     }
