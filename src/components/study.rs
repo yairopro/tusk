@@ -116,6 +116,25 @@ pub fn StudyPage() -> impl IntoView {
                 view! {
                     <Suspense fallback=move || view! { <div class="text-slate-500 py-24 text-center">"Drawing a card..."</div> }>
                         {move || {
+                            match card_summaries.get() {
+                                None => return view! {
+                                    <div class="text-center py-24 text-slate-500 text-sm">"Drawing random card..."</div>
+                                }.into_view(),
+                                Some(None) => return view! {
+                                    <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
+                                        <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>
+                                        <a href="/" class="text-xs text-teal-400 font-semibold underline">"Return to Dashboard"</a>
+                                    </div>
+                                }.into_view(),
+                                Some(Some(ref summaries)) if summaries.is_empty() => return view! {
+                                    <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
+                                        <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>
+                                        <a href="/" class="text-xs text-teal-400 font-semibold underline">"Return to Dashboard"</a>
+                                    </div>
+                                }.into_view(),
+                                _ => {}
+                            }
+
                             match active_card.get() {
                         Some(Some(card)) => {
                             let icon = card.card_type.icon();
@@ -182,6 +201,9 @@ pub fn StudyPage() -> impl IntoView {
                                 </div>
                             }.into_view()
                         }
+                        Some(None) if current_card_id.get().is_none() => view! {
+                            <div class="text-center py-24 text-slate-500 text-sm">"Drawing random card..."</div>
+                        }.into_view(),
                         Some(None) => view! {
                             <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
                                 <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>

@@ -21,7 +21,7 @@ pub fn App() -> impl IntoView {
             <Nav/>
             <main class="max-w-5xl mx-auto px-4 py-8">
                 <Routes>
-                    <Route path="/" view=HomePage/>
+                    <Route path="/" view=StudyPage/>
                     <Route path="/study" view=StudyPage/>
                     <Route path="/editor" view=EditorPage/>
                     <Route path="/editor/:id" view=EditorPage/>
