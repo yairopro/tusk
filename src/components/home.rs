@@ -96,30 +96,13 @@ pub fn HomePage() -> impl IntoView {
                                 <div class="flex items-center justify-between pb-4 border-b border-slate-800">
                                     <div>
                                         <h1 class="text-2xl font-bold text-white tracking-tight">"Flashcards"</h1>
-                                        <p class="text-xs text-slate-400 mt-1">
-                                            "Syncs directly with your Google Drive folder: "
-                                            <span class="text-teal-400 font-semibold">{folder_name.unwrap_or_default()}</span>
-                                        </p>
                                     </div>
                                     <div class="flex items-center gap-3">
-                                        <button
-                                            on:click=move |_| set_sync_trigger.update(|n| *n += 1)
-                                            class="px-4 py-2 text-xs font-semibold uppercase tracking-wider rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition flex items-center gap-2"
-                                        >
-                                            <span>"🔄"</span>
-                                            <span>"Sync Cards"</span>
-                                        </button>
                                         <A
                                             href="/editor"
                                             class="hidden sm:inline-flex px-4 py-2 text-xs font-bold uppercase tracking-wider rounded-lg bg-slate-800 hover:bg-slate-700 text-teal-300 border border-teal-500/30 transition items-center gap-1.5"
                                         >
                                             <span>"+ New Card"</span>
-                                        </A>
-                                        <A
-                                            href="/study"
-                                            class="px-5 py-2 text-sm font-bold rounded-lg bg-teal-400 hover:bg-teal-300 text-slate-950 transition shadow-sm"
-                                        >
-                                            "Start Study Session"
                                         </A>
                                     </div>
                                 </div>
