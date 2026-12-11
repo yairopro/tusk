@@ -46,9 +46,9 @@ async fn main() {
         .route("/api/folders", get(list_folders_handler))
         .route("/api/folders/create", post(create_folder_handler))
         .route("/api/cards", get(list_cards_handler))
+        .route("/api/cards/save", post(save_card_handler))
+        .route("/api/cards/migrate", post(tusk::migrate::ssr::migrate_cards_handler))
         .route("/api/cards/:card_id", get(get_card_handler).delete(delete_card_handler))
-        .route("/api/cards/save", post(save_text_card_handler))
-        .route("/api/cards/upload", post(upload_media_card_handler))
         .route("/api/folder/select", post(select_folder_handler))
         .route("/api/media/file/:file_id", get(media_proxy_handler))
         // Leptos routes

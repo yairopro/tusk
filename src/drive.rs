@@ -5,6 +5,12 @@ pub mod ssr {
     use reqwest::Client;
     use serde_json::json;
 
+    pub struct HeroUpload<'a> {
+        pub original_filename: &'a str,
+        pub mime_type: &'a str,
+        pub data: &'a [u8],
+    }
+
     /// List all card subfolders inside the user's selected deck folder
     pub async fn list_flashcard_folders(
         client: &Client,
@@ -43,14 +49,12 @@ pub mod ssr {
             return Ok(Vec::new());
         }
 
-        // Step 2: For each folder, look for index.* file
-        // To be fast, query files in these folders
         let mut summaries = Vec::new();
 
-        // Check each folder for index.*
+        // Step 2: For each subfolder, query non-trashed files in that folder
         for folder in folder_list.files {
             let file_query = format!(
-                "'{}' in parents and trashed = false and name contains 'index.'",
+                "'{}' in parents and trashed = false",
                 folder.id.replace('\'', "\\'")
             );
             let file_url = format!(
@@ -62,24 +66,34 @@ pub mod ssr {
                 continue;
             };
 
-            if let Ok(file_list) = res.json::<DriveFileListResponse>().await {
-                // Find matching index.<ext>
-                for f in file_list.files {
-                    if let Some(ext) = f.name.strip_prefix("index.") {
-                        if let Some(card_type) = CardType::from_extension(ext) {
-                            summaries.push(CardSummary {
-                                id: folder.id.clone(),
-                                name: folder.name.clone(),
-                                title: folder.name.clone(),
-                                card_type,
-                                file_id: f.id,
-                                filename: f.name,
-                            });
-                            break; // 1 index file per folder
-                        }
+            let Ok(file_list) = res.json::<DriveFileListResponse>().await else {
+                continue;
+            };
+
+            // A folder is a valid card ONLY if it contains a file with f.name == "index.md"
+            let has_index_md = file_list.files.iter().any(|f| f.name == "index.md");
+            if !has_index_md {
+                continue;
+            }
+
+            // Look for hero file: f.name.strip_prefix("hero.") whose extension matches CardType::media_from_extension
+            let mut hero_type = None;
+            for f in &file_list.files {
+                if let Some(ext) = f.name.strip_prefix("hero.") {
+                    if let Some(mtype) = CardType::media_from_extension(ext) {
+                        hero_type = Some(mtype);
+                        break;
                     }
                 }
             }
+
+            let card_type = hero_type.unwrap_or(CardType::Text);
+            summaries.push(CardSummary {
+                id: folder.id.clone(),
+                name: folder.name.clone(),
+                title: folder.name,
+                card_type,
+            });
         }
 
         summaries.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
@@ -92,7 +106,7 @@ pub mod ssr {
         access_token: &str,
         folder_id: &str,
     ) -> Result<Card, String> {
-        // Get folder metadata for title
+        // Fetch folder metadata for title
         let folder_url = format!(
             "https://www.googleapis.com/drive/v3/files/{}?fields=id,name",
             folder_id
@@ -111,9 +125,9 @@ pub mod ssr {
             folder_res.json().await.map_err(|e| e.to_string())?;
         let title = folder_meta["name"].as_str().unwrap_or("Untitled").to_string();
 
-        // Find index.<ext> inside folder
+        // Query non-trashed files in folder_id
         let file_query = format!(
-            "'{}' in parents and trashed = false and name contains 'index.'",
+            "'{}' in parents and trashed = false",
             folder_id.replace('\'', "\\'")
         );
         let file_url = format!(
@@ -130,62 +144,82 @@ pub mod ssr {
 
         let file_list: DriveFileListResponse = files_res.json().await.map_err(|e| e.to_string())?;
 
-        let mut matched = None;
-        for f in file_list.files {
-            if let Some(ext) = f.name.strip_prefix("index.") {
-                if let Some(ctype) = CardType::from_extension(ext) {
-                    matched = Some((f, ctype));
+        // Find index_file where f.name == "index.md"
+        let index_file = file_list
+            .files
+            .iter()
+            .find(|f| f.name == "index.md")
+            .ok_or_else(|| format!("Folder '{}' does not contain index.md", title))?;
+
+        // Find optional hero_file
+        let mut hero_file = None;
+        for f in &file_list.files {
+            if let Some(ext) = f.name.strip_prefix("hero.") {
+                if CardType::media_from_extension(ext).is_some() {
+                    hero_file = Some(f);
                     break;
                 }
             }
         }
 
-        let (file, card_type) = matched.ok_or_else(|| {
-            format!("Folder '{}' does not contain a valid index.<ext> file", title)
-        })?;
+        // Fetch markdown content of index_file.id
+        let media_url = format!(
+            "https://www.googleapis.com/drive/v3/files/{}?alt=media",
+            index_file.id
+        );
+        let content_res = client
+            .get(&media_url)
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
 
-        let content = if card_type == CardType::Text {
-            // Fetch markdown content
-            let media_url = format!(
-                "https://www.googleapis.com/drive/v3/files/{}?alt=media",
-                file.id
-            );
-            let content_res = client
-                .get(&media_url)
-                .bearer_auth(access_token)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
+        if !content_res.status().is_success() {
+            let status = content_res.status();
+            let err = content_res.text().await.unwrap_or_default();
+            return Err(format!("Failed to download index.md (status {}): {}", status, err));
+        }
 
-            content_res.text().await.unwrap_or_default()
+        let content = content_res.text().await.unwrap_or_default();
+
+        let hero = if let Some(hf) = hero_file {
+            let ext = hf.name.rsplit('.').next().unwrap_or("bin");
+            let media_type = CardType::media_from_extension(ext).unwrap_or(CardType::Audio);
+            Some(crate::models::HeroMedia {
+                file_id: hf.id.clone(),
+                filename: hf.name.clone(),
+                media_type,
+                url: format!("/api/media/file/{}", hf.id),
+            })
         } else {
-            // Media proxy URL
-            format!("/api/media/file/{}", file.id)
+            None
         };
+
+        let card_type = hero.as_ref().map(|h| h.media_type).unwrap_or(CardType::Text);
 
         Ok(Card {
             id: folder_id.to_string(),
             name: title.clone(),
             title,
             card_type,
-            file_id: file.id,
-            filename: file.name,
             content,
+            hero,
         })
     }
 
-    /// Create or update a text note card (`index.md`)
-    pub async fn save_text_card(
+    /// Unified save_card function
+    pub async fn save_card(
         client: &Client,
         access_token: &str,
         deck_folder_id: &str,
         folder_id: Option<&str>,
         title: &str,
         content: &str,
+        remove_hero: bool,
+        hero_upload: Option<HeroUpload<'_>>,
     ) -> Result<String, String> {
         let card_folder_id = match folder_id {
             Some(id) if !id.is_empty() => {
-                // Rename folder if title changed
                 let rename_url = format!("https://www.googleapis.com/drive/v3/files/{}", id);
                 let _ = client
                     .patch(&rename_url)
@@ -196,96 +230,16 @@ pub mod ssr {
                 id.to_string()
             }
             _ => {
-                // Create card folder
+                if content.trim().is_empty() && hero_upload.is_none() {
+                    return Err("Card must have note text or hero media".to_string());
+                }
                 create_folder(client, access_token, deck_folder_id, title).await?
             }
         };
 
-        // Check if index.md exists in card_folder_id
+        // Query existing non-trashed files in card_folder_id
         let file_query = format!(
-            "'{}' in parents and trashed = false and name = 'index.md'",
-            card_folder_id.replace('\'', "\\'")
-        );
-        let file_url = format!(
-            "https://www.googleapis.com/drive/v3/files?q={}&fields=files(id)",
-            urlencoding::encode(&file_query)
-        );
-
-        let res = client
-            .get(&file_url)
-            .bearer_auth(access_token)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-
-        let list: DriveFileListResponse = res.json().await.map_err(|e| e.to_string())?;
-
-        if let Some(existing) = list.files.into_iter().next() {
-            // Update existing file content
-            let update_url = format!(
-                "https://www.googleapis.com/upload/drive/v3/files/{}?uploadType=media",
-                existing.id
-            );
-            client
-                .patch(&update_url)
-                .bearer_auth(access_token)
-                .header(CONTENT_TYPE, "text/markdown; charset=UTF-8")
-                .body(content.to_string())
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
-        } else {
-            // Upload new index.md
-            upload_raw_file(
-                client,
-                access_token,
-                &card_folder_id,
-                "index.md",
-                "text/markdown",
-                content.as_bytes(),
-            )
-            .await?;
-        }
-
-        Ok(card_folder_id)
-    }
-
-    /// Create or update a media card (`index.<ext>`)
-    pub async fn save_media_card(
-        client: &Client,
-        access_token: &str,
-        deck_folder_id: &str,
-        folder_id: Option<&str>,
-        title: &str,
-        original_filename: &str,
-        mime_type: &str,
-        data: &[u8],
-    ) -> Result<String, String> {
-        let ext = original_filename
-            .split('.')
-            .last()
-            .unwrap_or("bin")
-            .to_lowercase();
-        let target_filename = format!("index.{}", ext);
-
-        let card_folder_id = match folder_id {
-            Some(id) if !id.is_empty() => {
-                // Rename folder if needed
-                let rename_url = format!("https://www.googleapis.com/drive/v3/files/{}", id);
-                let _ = client
-                    .patch(&rename_url)
-                    .bearer_auth(access_token)
-                    .json(&json!({ "name": title }))
-                    .send()
-                    .await;
-                id.to_string()
-            }
-            _ => create_folder(client, access_token, deck_folder_id, title).await?,
-        };
-
-        // Look for existing index.* files
-        let file_query = format!(
-            "'{}' in parents and trashed = false and name contains 'index.'",
+            "'{}' in parents and trashed = false",
             card_folder_id.replace('\'', "\\'")
         );
         let file_url = format!(
@@ -302,40 +256,107 @@ pub mod ssr {
 
         let list: DriveFileListResponse = res.json().await.map_err(|e| e.to_string())?;
 
-        // If an existing file has the exact same name, overwrite it; otherwise delete old and upload new
-        let mut overwritten = false;
+        let mut existing_index_id = None;
+        let mut existing_heroes = Vec::new();
+
         for f in list.files {
-            if f.name == target_filename {
-                let update_url = format!(
-                    "https://www.googleapis.com/upload/drive/v3/files/{}?uploadType=media",
-                    f.id
-                );
-                client
-                    .patch(&update_url)
-                    .bearer_auth(access_token)
-                    .header(CONTENT_TYPE, mime_type)
-                    .body(data.to_vec())
-                    .send()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                overwritten = true;
-            } else {
-                // Trash previous index file
-                let del_url = format!("https://www.googleapis.com/drive/v3/files/{}", f.id);
-                let _ = client.delete(&del_url).bearer_auth(access_token).send().await;
+            if f.name == "index.md" {
+                existing_index_id = Some(f.id);
+            } else if f.name.starts_with("hero.") {
+                existing_heroes.push(f);
             }
         }
 
-        if !overwritten {
+        let will_have_hero = hero_upload.is_some() || (!remove_hero && !existing_heroes.is_empty());
+        if content.trim().is_empty() && !will_have_hero {
+            return Err("Card must have note text or hero media".to_string());
+        }
+
+        // Upsert index.md
+        if let Some(idx_id) = existing_index_id {
+            let update_url = format!(
+                "https://www.googleapis.com/upload/drive/v3/files/{}?uploadType=media",
+                idx_id
+            );
+            let res = client
+                .patch(&update_url)
+                .bearer_auth(access_token)
+                .header(CONTENT_TYPE, "text/markdown; charset=UTF-8")
+                .body(content.to_string())
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !res.status().is_success() {
+                let err = res.text().await.unwrap_or_default();
+                return Err(format!("Failed to update index.md: {}", err));
+            }
+        } else {
             upload_raw_file(
                 client,
                 access_token,
                 &card_folder_id,
-                &target_filename,
-                mime_type,
-                data,
+                "index.md",
+                "text/markdown",
+                content.as_bytes(),
             )
             .await?;
+        }
+
+        // Handle hero media
+        if let Some(upload) = hero_upload {
+            let ext = upload
+                .original_filename
+                .rsplit('.')
+                .next()
+                .unwrap_or("bin")
+                .to_lowercase();
+            if CardType::media_from_extension(&ext).is_none() {
+                return Err(format!("Unsupported hero media format: .{}", ext));
+            }
+            let target_hero_name = format!("hero.{}", ext);
+
+            let mut overwritten = false;
+            for hf in existing_heroes {
+                if hf.name == target_hero_name && !overwritten {
+                    let update_url = format!(
+                        "https://www.googleapis.com/upload/drive/v3/files/{}?uploadType=media",
+                        hf.id
+                    );
+                    let res = client
+                        .patch(&update_url)
+                        .bearer_auth(access_token)
+                        .header(CONTENT_TYPE, upload.mime_type)
+                        .body(upload.data.to_vec())
+                        .send()
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if !res.status().is_success() {
+                        let err = res.text().await.unwrap_or_default();
+                        return Err(format!("Failed to update hero file: {}", err));
+                    }
+                    overwritten = true;
+                } else {
+                    let del_url = format!("https://www.googleapis.com/drive/v3/files/{}", hf.id);
+                    let _ = client.delete(&del_url).bearer_auth(access_token).send().await;
+                }
+            }
+
+            if !overwritten {
+                upload_raw_file(
+                    client,
+                    access_token,
+                    &card_folder_id,
+                    &target_hero_name,
+                    upload.mime_type,
+                    upload.data,
+                )
+                .await?;
+            }
+        } else if remove_hero {
+            for hf in existing_heroes {
+                let del_url = format!("https://www.googleapis.com/drive/v3/files/{}", hf.id);
+                let _ = client.delete(&del_url).bearer_auth(access_token).send().await;
+            }
         }
 
         Ok(card_folder_id)

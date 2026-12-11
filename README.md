@@ -4,35 +4,37 @@ Full-stack Rust web app for single-sided flashcard recall (text notes, audio, vi
 
 ## Overview
 
-**Tusk** is a minimalist flashcard app built entirely in Rust. Flashcards are single-sided—either a text note or a single media file (audio, video, image)—drawn purely at random for serendipitous recall. All data is saved inside the user's Google Drive.
+**Tusk** is a minimalist flashcard app built entirely in Rust. Flashcards combine a markdown text note (`index.md`) with optional hero media (`hero.<ext>`), drawn purely at random for serendipitous recall. All data is saved inside the user's Google Drive.
 
 ## Flashcard Folder Structure
 
-Every flashcard is its own subfolder inside the selected Google Drive deck folder, named after the card title, containing an `index.<ext>` file:
+Every flashcard is its own subfolder inside the selected Google Drive deck folder, named after the card title, containing an `index.md` and optional `hero.<ext>` file:
 
 ```text
 Google Drive Deck/
 ├── guitar-scale/
-│   └── index.mp3       # Audio card
+│   ├── index.md        # Text markdown note
+│   └── hero.mp3        # Optional audio hero
 ├── cell-mitochondria/
 │   └── index.md        # Text note card
 ├── workout-form/
-│   └── index.mp4       # Video card
+│   ├── index.md        # Markdown description
+│   └── hero.mp4        # Video hero
 └── architectural-sketch/
-    └── index.png       # Image card
+    ├── index.md        # Empty markdown note
+    └── hero.png        # Image hero without text note
 ```
 
 - **Card Title**: Derived from the folder name.
-- **Card Content**: Exactly 1 side: 1 text note (`index.md`) or 1 media file (`index.<ext>`).
-- **Supported Formats**:
-  - Text: `.md`
+- **Card Content**: Unified model combining markdown note (`index.md`) + optional hero media (`hero.<ext>`).
+- **Supported Hero Media Formats**:
   - Audio: `.mp3`, `.wav`, `.ogg`, `.m4a`, `.aac`
   - Video: `.mp4`, `.webm`, `.mov`, `.mkv`
   - Images: `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`
 
 ## Key Features
 
-- **Single-Sided Recall**: No flip mechanics—direct review of note or media player + Next Card draw.
+- **Unified Flashcards**: Combine rich Markdown notes (`index.md`) with optional audio, video, or image hero media (`hero.<ext>`).
 - **Instant Local Preview**: Local blob URL preview for selected audio/video/image before submitting.
 - **Upload on Submit**: Media and card folder created atomically in Drive on save without file size limits.
 - **Secure Streaming Proxy**: Authenticated backend proxy (`/api/media/file/:file_id`) with `Range` header support for smooth audio/video scrubbing without public Drive permissions.

@@ -27,6 +27,7 @@ pub fn HomePage() -> impl IntoView {
     );
 
     let (sync_trigger, set_sync_trigger) = create_signal(0);
+    let _ = set_sync_trigger;
 
     let cards_res = create_local_resource(
         move || sync_trigger.get(),
@@ -138,7 +139,6 @@ pub fn HomePage() -> impl IntoView {
                                                                                         <span>{icon}</span>
                                                                                         <span>{type_label}</span>
                                                                                     </span>
-                                                                                    <span class="text-xs text-slate-500 font-mono">{card.filename}</span>
                                                                                 </div>
                                                                                 <h3 class="text-base font-semibold text-slate-200 group-hover:text-teal-300 transition line-clamp-2">
                                                                                     {card.title}

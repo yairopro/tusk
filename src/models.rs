@@ -20,6 +20,15 @@ impl CardType {
         }
     }
 
+    pub fn media_from_extension(ext: &str) -> Option<Self> {
+        match ext.to_lowercase().as_str() {
+            "mp3" | "wav" | "ogg" | "m4a" | "aac" => Some(CardType::Audio),
+            "mp4" | "webm" | "mov" | "mkv" => Some(CardType::Video),
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" => Some(CardType::Image),
+            _ => None,
+        }
+    }
+
     pub fn icon(&self) -> &'static str {
         match self {
             CardType::Text => "📝",
@@ -40,14 +49,21 @@ impl CardType {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeroMedia {
+    pub file_id: String,
+    pub filename: String,
+    pub media_type: CardType,
+    pub url: String, // e.g. "/api/media/file/{file_id}"
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
     pub id: String,          // Folder ID
     pub name: String,        // Folder name (card title)
     pub title: String,       // Folder name
-    pub card_type: CardType,
-    pub file_id: String,     // index.<ext> file id
-    pub filename: String,    // e.g. "index.md" or "index.mp3"
-    pub content: String,     // Text markdown if Text, or media URL if Media
+    pub card_type: CardType, // Hero media_type if hero present, else CardType::Text
+    pub content: String,     // Markdown text of index.md (may be empty if hero is present)
+    pub hero: Option<HeroMedia>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,9 +71,7 @@ pub struct CardSummary {
     pub id: String,          // Folder ID
     pub name: String,        // Folder name
     pub title: String,       // Folder name
-    pub card_type: CardType,
-    pub file_id: String,     // index.<ext> file id
-    pub filename: String,    // e.g. "index.md"
+    pub card_type: CardType, // Hero media_type if hero present, else CardType::Text
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,13 +99,6 @@ pub struct DriveFileListResponse {
     pub files: Vec<DriveFile>,
     #[serde(rename = "nextPageToken", default)]
     pub next_page_token: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SaveTextCardRequest {
-    pub folder_id: Option<String>,
-    pub title: String,
-    pub content: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

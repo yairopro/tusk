@@ -51,7 +51,6 @@ pub fn StudyPage() -> impl IntoView {
 
     let (current_card_id, set_current_card_id) = create_signal(Option::<String>::None);
 
-    // Pick initial random card when summaries load
     create_effect(move |_| {
         if let Some(Some(summaries)) = card_summaries.get() {
             if !summaries.is_empty() && current_card_id.get().is_none() {
@@ -63,8 +62,28 @@ pub fn StudyPage() -> impl IntoView {
         }
     });
 
-    // Resource for currently picked card
-    let active_card = create_resource(
+    let pick_next_card = move || {
+        if let Some(Some(summaries)) = card_summaries.get() {
+            if summaries.is_empty() {
+                return;
+            }
+            let mut rng = rand::thread_rng();
+            let current_id = current_card_id.get();
+            // Try to pick a different card if possible
+            let mut candidates: Vec<&CardSummary> = summaries
+                .iter()
+                .filter(|s| Some(s.id.clone()) != current_id)
+                .collect();
+            if candidates.is_empty() {
+                candidates = summaries.iter().collect();
+            }
+            if let Some(picked) = candidates.choose(&mut rng) {
+                set_current_card_id.set(Some(picked.id.clone()));
+            }
+        }
+    };
+
+    let active_card = create_local_resource(
         move || current_card_id.get(),
         move |id_opt| async move {
             let id = id_opt?;
@@ -82,17 +101,6 @@ pub fn StudyPage() -> impl IntoView {
         },
     );
 
-    let pick_next_card = move || {
-        if let Some(Some(summaries)) = card_summaries.get() {
-            if !summaries.is_empty() {
-                let mut rng = rand::thread_rng();
-                if let Some(picked) = summaries.choose(&mut rng) {
-                    set_current_card_id.set(Some(picked.id.clone()));
-                }
-            }
-        }
-    };
-
     view! {
         <div class="max-w-3xl mx-auto space-y-6">
             <div class="flex items-center justify-between">
@@ -100,118 +108,121 @@ pub fn StudyPage() -> impl IntoView {
                     <h1 class="text-xl font-bold text-white tracking-tight">"Recall Session"</h1>
                     <p class="text-xs text-slate-400">"Single-sided review from your Google Drive deck"</p>
                 </div>
-                <div class="flex items-center gap-2">
-
-                </div>
             </div>
 
-            {move || if auth_expired.get() {
-                view! { <ReconnectDriveNotice /> }.into_view()
-            } else {
-                view! {
-                    <Suspense fallback=move || view! { <div class="text-slate-500 py-24 text-center">"Drawing a card..."</div> }>
-                        {move || {
-                            match card_summaries.get() {
-                                None => return view! {
-                                    <div class="text-center py-24 text-slate-500 text-sm">"Drawing random card..."</div>
-                                }.into_view(),
-                                Some(None) => return view! {
-                                    <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
-                                        <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>
-                                        <a href="/" class="text-xs text-teal-400 font-semibold underline">"Return to Dashboard"</a>
-                                    </div>
-                                }.into_view(),
-                                Some(Some(ref summaries)) if summaries.is_empty() => return view! {
-                                    <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
-                                        <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>
-                                        <a href="/" class="text-xs text-teal-400 font-semibold underline">"Return to Dashboard"</a>
-                                    </div>
-                                }.into_view(),
-                                _ => {}
-                            }
+            {move || {
+                if auth_expired.get() {
+                    view! { <ReconnectDriveNotice /> }.into_view()
+                } else {
+                    view! {
+                        <Suspense fallback=move || view! { <div class="text-slate-500 text-center py-24">"Drawing a card..."</div> }>
+                            {move || {
+                                match card_summaries.get() {
+                                    None => return view! {
+                                        <div class="text-center py-24 text-slate-500 text-sm">"Drawing random card..."</div>
+                                    }.into_view(),
+                                    Some(None) => return view! {
+                                        <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
+                                            <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>
+                                            <a href="/" class="text-xs text-teal-400 font-semibold underline">"Return to Dashboard"</a>
+                                        </div>
+                                    }.into_view(),
+                                    Some(Some(ref summaries)) if summaries.is_empty() => return view! {
+                                        <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
+                                            <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>
+                                            <a href="/" class="text-xs text-teal-400 font-semibold underline">"Return to Dashboard"</a>
+                                        </div>
+                                    }.into_view(),
+                                    _ => {}
+                                }
 
-                            match active_card.get() {
-                        Some(Some(card)) => {
-                            let icon = card.card_type.icon();
-                            let label = card.card_type.label();
-                            let card_content = card.content.clone();
-                            let ctype = card.card_type;
+                                match active_card.get() {
+                                    Some(Some(card)) => {
+                                        let icon = card.card_type.icon();
+                                        let label = card.card_type.label();
+                                        let title = card.title.clone();
+                                        let hero = card.hero.clone();
+                                        let content = card.content.clone();
 
-                            view! {
-                                <div class="space-y-4">
-                                    <div class="p-6 md:p-8 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl flex flex-col justify-between">
-                                        <div class="flex items-center justify-between pb-4 mb-4 border-b border-slate-800 text-xs text-slate-400">
-                                            <div class="flex items-center gap-2">
-                                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 text-xs font-medium text-slate-300">
-                                                    <span>{icon}</span>
-                                                    <span>{label}</span>
-                                                </span>
-                                                <span class="font-semibold text-slate-200 text-base">{card.title.clone()}</span>
+                                        view! {
+                                            <div class="space-y-6">
+                                                <div class="p-6 md:p-8 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl space-y-6">
+                                                    <div class="flex items-center justify-between pb-4 border-b border-slate-800">
+                                                        <div class="flex items-center gap-2">
+                                                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 text-xs font-medium text-slate-300">
+                                                                <span>{icon}</span>
+                                                                <span>{label}</span>
+                                                            </span>
+                                                            <h2 class="text-lg font-bold text-white">{title.clone()}</h2>
+                                                        </div>
+                                                    </div>
+
+                                                    <div class="py-2 space-y-6">
+                                                        // Hero media if present
+                                                        {if let Some(h) = hero {
+                                                            match h.media_type {
+                                                                CardType::Audio => view! {
+                                                                    <div class="flex flex-col items-center justify-center p-6 bg-slate-950/60 rounded-xl border border-slate-800 space-y-3">
+                                                                        <div class="text-3xl">"🎵"</div>
+                                                                        <audio controls=true class="w-full max-w-md" src=h.url />
+                                                                    </div>
+                                                                }.into_view(),
+                                                                CardType::Video => view! {
+                                                                    <div class="flex justify-center bg-black rounded-xl overflow-hidden border border-slate-800">
+                                                                        <video controls=true class="w-full max-h-[60vh]" src=h.url />
+                                                                    </div>
+                                                                }.into_view(),
+                                                                CardType::Image => view! {
+                                                                    <div class="flex justify-center py-2 bg-slate-950/40 rounded-xl border border-slate-800/60">
+                                                                        <img src=h.url alt=title.clone() class="max-w-full max-h-[60vh] rounded-lg object-contain" />
+                                                                    </div>
+                                                                }.into_view(),
+                                                                CardType::Text => view! { <></> }.into_view(),
+                                                            }
+                                                        } else {
+                                                            view! { <></> }.into_view()
+                                                        }}
+
+                                                        // Markdown content below hero
+                                                        {if !content.trim().is_empty() {
+                                                            let html = render_markdown(&content);
+                                                            view! {
+                                                                <div class="prose prose-invert max-w-none text-slate-100 text-base leading-relaxed" inner_html=html />
+                                                            }.into_view()
+                                                        } else {
+                                                            view! { <></> }.into_view()
+                                                        }}
+                                                    </div>
+                                                </div>
+
+                                                <div class="flex items-center justify-center pt-2">
+                                                    <button
+                                                        on:click=move |_| pick_next_card()
+                                                        class="px-8 py-3.5 text-sm font-bold rounded-xl bg-teal-400 hover:bg-teal-300 text-slate-950 transition shadow-md shadow-teal-500/10"
+                                                    >
+                                                        "Next Random Card →"
+                                                    </button>
+                                                </div>
                                             </div>
-                                            <span class="font-mono text-slate-500 text-[11px]">{card.filename.clone()}</span>
+                                        }.into_view()
+                                    }
+                                    Some(None) if current_card_id.get().is_none() => view! {
+                                        <div class="text-center py-24 text-slate-500 text-sm">"Drawing random card..."</div>
+                                    }.into_view(),
+                                    Some(None) => view! {
+                                        <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
+                                            <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>
+                                            <a href="/" class="text-xs text-teal-400 font-semibold underline">"Return to Dashboard"</a>
                                         </div>
-
-                                        <div class="py-4">
-                                            {match ctype {
-                                                CardType::Text => {
-                                                    let html = render_markdown(&card_content);
-                                                    view! {
-                                                        <div class="prose prose-invert max-w-none text-slate-100 text-base leading-relaxed" inner_html=html />
-                                                    }.into_view()
-                                                }
-                                                CardType::Audio => {
-                                                    view! {
-                                                        <div class="flex flex-col items-center justify-center py-8 px-4 bg-slate-950/60 rounded-xl border border-slate-800/80">
-                                                            <div class="text-4xl mb-4">"🎵"</div>
-                                                            <audio controls=true class="w-full max-w-md" src=card_content />
-                                                        </div>
-                                                    }.into_view()
-                                                }
-                                                CardType::Video => {
-                                                    view! {
-                                                        <div class="flex justify-center bg-black rounded-xl overflow-hidden border border-slate-800">
-                                                            <video controls=true class="w-full max-h-[60vh]" src=card_content />
-                                                        </div>
-                                                    }.into_view()
-                                                }
-                                                CardType::Image => {
-                                                    view! {
-                                                        <div class="flex justify-center py-2 bg-slate-950/40 rounded-xl border border-slate-800/60">
-                                                            <img src=card_content alt=card.title.clone() class="max-w-full max-h-[60vh] rounded-lg object-contain" />
-                                                        </div>
-                                                    }.into_view()
-                                                }
-                                            }}
-                                        </div>
-                                    </div>
-
-                                    <div class="flex items-center justify-center gap-4 pt-2">
-                                        <button
-                                            on:click=move |_| pick_next_card()
-                                            class="px-8 py-3.5 text-sm font-bold rounded-xl bg-teal-400 hover:bg-teal-300 text-slate-950 transition shadow-md shadow-teal-500/10"
-                                        >
-                                            "Next Random Card →"
-                                        </button>
-                                    </div>
-                                </div>
-                            }.into_view()
-                        }
-                        Some(None) if current_card_id.get().is_none() => view! {
-                            <div class="text-center py-24 text-slate-500 text-sm">"Drawing random card..."</div>
-                        }.into_view(),
-                        Some(None) => view! {
-                            <div class="text-center py-24 rounded-2xl bg-slate-900/40 border border-slate-800">
-                                <p class="text-slate-400 text-sm mb-4">"No cards found to study. Pick a folder or create new cards."</p>
-                                <a href="/" class="text-xs text-teal-400 font-semibold underline">"Return to Dashboard"</a>
-                            </div>
-                        }.into_view(),
-                        None => view! {
-                            <div class="text-center py-24 text-slate-500 text-sm">"Drawing random card..."</div>
-                        }.into_view(),
-                    }
-                }}
-                    </Suspense>
-                }.into_view()
+                                    }.into_view(),
+                                    None => view! {
+                                        <div class="text-center py-24 text-slate-500 text-sm">"Drawing random card..."</div>
+                                    }.into_view(),
+                                }
+                            }}
+                        </Suspense>
+                    }.into_view()
+                }
             }}
         </div>
     }

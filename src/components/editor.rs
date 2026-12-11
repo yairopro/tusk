@@ -3,7 +3,7 @@ use leptos_router::*;
 use wasm_bindgen::JsCast;
 
 use crate::components::ReconnectDriveNotice;
-use crate::models::{AuthStatus, Card, CardType, SaveTextCardRequest};
+use crate::models::{AuthStatus, Card, CardType};
 
 fn render_markdown(md: &str) -> String {
     let mut options = pulldown_cmark::Options::empty();
@@ -28,17 +28,21 @@ pub fn EditorPage() -> impl IntoView {
     let navigate = use_navigate();
 
     let (title, set_title) = create_signal(String::new());
-    let (card_mode, set_card_mode) = create_signal("text"); // "text" or "media"
     let (text_content, set_text_content) = create_signal(String::new());
 
-    // Selected media file & preview
+    // Selected local hero file & signals
     let (selected_file, set_selected_file) = create_signal(Option::<web_sys::File>::None);
     let (preview_url, set_preview_url) = create_signal(Option::<String>::None);
     let (media_type, set_media_type) = create_signal(Option::<CardType>::None);
-    let (existing_media_url, set_existing_media_url) = create_signal(Option::<String>::None);
+    let (existing_hero_url, set_existing_hero_url) = create_signal(Option::<String>::None);
+    let (existing_hero_filename, set_existing_hero_filename) = create_signal(Option::<String>::None);
+    let (remove_hero, set_remove_hero) = create_signal(false);
+
+    let file_input_ref = create_node_ref::<leptos::html::Input>();
 
     let (is_saving, set_is_saving) = create_signal(false);
     let (save_message, set_save_message) = create_signal(Option::<String>::None);
+
     let initial_tab = if query.with_untracked(|q| q.get("tab").map(|t| t == "preview").unwrap_or(false)) {
         "preview"
     } else {
@@ -84,16 +88,22 @@ pub fn EditorPage() -> impl IntoView {
     create_effect(move |_| {
         if let Some(Some(card)) = existing_card.get() {
             set_title.set(card.title);
-            match card.card_type {
-                CardType::Text => {
-                    set_card_mode.set("text");
-                    set_text_content.set(card.content);
-                }
-                ctype => {
-                    set_card_mode.set("media");
-                    set_media_type.set(Some(ctype));
-                    set_existing_media_url.set(Some(card.content));
-                }
+            set_text_content.set(card.content);
+            set_selected_file.set(None);
+            set_preview_url.set(None);
+            set_remove_hero.set(false);
+            if let Some(input) = file_input_ref.get_untracked() {
+                input.set_value("");
+            }
+
+            if let Some(hero) = card.hero {
+                set_media_type.set(Some(hero.media_type));
+                set_existing_hero_url.set(Some(hero.url));
+                set_existing_hero_filename.set(Some(hero.filename));
+            } else {
+                set_media_type.set(None);
+                set_existing_hero_url.set(None);
+                set_existing_hero_filename.set(None);
             }
         }
     });
@@ -105,9 +115,15 @@ pub fn EditorPage() -> impl IntoView {
                 if let Some(files) = input.files() {
                     if let Some(file) = files.get(0) {
                         let fname = file.name();
-                        let ext = fname.split('.').last().unwrap_or("").to_lowercase();
-                        let ctype = CardType::from_extension(&ext);
+                        let ext = fname.rsplit('.').next().unwrap_or("").to_lowercase();
+                        let ctype = CardType::media_from_extension(&ext);
+                        if ctype.is_none() {
+                            set_save_message.set(Some(format!("Unsupported media format: .{}", ext)));
+                            return;
+                        }
+
                         set_media_type.set(ctype);
+                        set_remove_hero.set(false);
 
                         // Auto-fill title if empty
                         if title.get().trim().is_empty() {
@@ -115,7 +131,6 @@ pub fn EditorPage() -> impl IntoView {
                             set_title.set(name_part.to_string());
                         }
 
-                        // Create local object URL for instant live preview
                         if let Ok(url) = web_sys::Url::create_object_url_with_blob(&file) {
                             set_preview_url.set(Some(url));
                         }
@@ -123,6 +138,27 @@ pub fn EditorPage() -> impl IntoView {
                     }
                 }
             }
+        }
+    };
+
+    let on_remove_hero = move |_| {
+        set_selected_file.set(None);
+        set_preview_url.set(None);
+        set_media_type.set(None);
+        set_existing_hero_url.set(None);
+        set_existing_hero_filename.set(None);
+        set_remove_hero.set(true);
+
+        if let Some(input) = file_input_ref.get() {
+            input.set_value("");
+        }
+    };
+
+    let active_hero_url = move || {
+        if remove_hero.get() {
+            None
+        } else {
+            preview_url.get().or_else(|| existing_hero_url.get())
         }
     };
 
@@ -149,108 +185,79 @@ pub fn EditorPage() -> impl IntoView {
         set_save_message.set(None);
 
         let t = title.get().trim().to_string();
-        let mode = card_mode.get();
+        let content_val = text_content.get();
+        let has_hero = active_hero_url().is_some();
+
+        if content_val.trim().is_empty() && !has_hero {
+            set_is_saving.set(false);
+            set_save_message.set(Some("Please add markdown note text or attach hero media.".to_string()));
+            return;
+        }
+
         let cid = card_id();
-
-        if mode == "text" {
-            let req = SaveTextCardRequest {
-                folder_id: cid,
-                title: t,
-                content: text_content.get(),
-            };
-            let navigate = navigate.clone();
-
-            spawn_local(async move {
-                let resp = gloo_net::http::Request::post("/api/cards/save")
-                    .header("Content-Type", "application/json")
-                    .json(&req);
-
-                match resp {
-                    Ok(r) => match r.send().await {
-                        Ok(resp) if resp.ok() => {
-                            set_is_saving.set(false);
-                            set_save_message.set(Some("Saved successfully to Google Drive!".to_string()));
-                            if let Ok(data) = resp.json::<SaveCardResponse>().await {
-                                set_active_tab.set("preview");
-                                navigate(&format!("/editor/{}?tab=preview", data.id), Default::default());
-                            }
-                        }
-                        Ok(resp) if resp.status() == 401 => {
-                            set_is_saving.set(false);
-                            set_auth_expired.set(true);
-                        }
-                        _ => {
-                            set_is_saving.set(false);
-                            set_save_message.set(Some("Failed to save card. Check folder selection.".to_string()));
-                        }
-                    },
-                    Err(_) => {
-                        set_is_saving.set(false);
-                        set_save_message.set(Some("Error creating request.".to_string()));
-                    }
-                }
-            });
-        } else {
-            // Media card submission via FormData
-            let file_opt = selected_file.get();
-            if file_opt.is_none() && cid.is_none() {
+        let form_data = match web_sys::FormData::new() {
+            Ok(fd) => fd,
+            Err(_) => {
                 set_is_saving.set(false);
-                set_save_message.set(Some("Please select an audio, video, or image file.".to_string()));
+                set_save_message.set(Some("Could not initialize form data.".to_string()));
                 return;
             }
+        };
 
-            let form_data = match web_sys::FormData::new() {
-                Ok(fd) => fd,
-                Err(_) => {
-                    set_is_saving.set(false);
-                    set_save_message.set(Some("Could not initialize file upload.".to_string()));
-                    return;
-                }
-            };
+        let _ = form_data.append_with_str("title", &t);
+        let _ = form_data.append_with_str("content", &content_val);
+        let _ = form_data.append_with_str("remove_hero", if remove_hero.get() { "true" } else { "false" });
+        if let Some(id) = cid {
+            let _ = form_data.append_with_str("folder_id", &id);
+        }
+        if let Some(file) = selected_file.get() {
+            let _ = form_data.append_with_blob_and_filename("hero", &file, &file.name());
+        }
 
-            let _ = form_data.append_with_str("title", &t);
-            if let Some(id) = cid {
-                let _ = form_data.append_with_str("folder_id", &id);
-            }
-            if let Some(file) = file_opt {
-                let _ = form_data.append_with_blob_and_filename("file", &file, &file.name());
-            }
+        let navigate = navigate.clone();
+        spawn_local(async move {
+            let resp = gloo_net::http::Request::post("/api/cards/save")
+                .body(form_data);
 
-            let navigate = navigate.clone();
-            spawn_local(async move {
-                let resp = gloo_net::http::Request::post("/api/cards/upload")
-                    .body(form_data);
-
-                match resp {
-                    Ok(r) => match r.send().await {
-                        Ok(res) if res.ok() => {
-                            set_is_saving.set(false);
-                            set_save_message.set(Some("Saved media card successfully to Google Drive!".to_string()));
-                            if let Ok(data) = res.json::<SaveCardResponse>().await {
-                                set_active_tab.set("preview");
-                                navigate(&format!("/editor/{}?tab=preview", data.id), Default::default());
+            match resp {
+                Ok(r) => match r.send().await {
+                    Ok(resp) if resp.ok() => {
+                        set_is_saving.set(false);
+                        set_save_message.set(Some("Saved successfully to Google Drive!".to_string()));
+                        if let Ok(data) = resp.json::<SaveCardResponse>().await {
+                            set_active_tab.set("preview");
+                            if let Some(cid_val) = card_id() {
+                                if cid_val == data.id {
+                                    existing_card.refetch();
+                                }
                             }
+                            navigate(&format!("/editor/{}?tab=preview", data.id), Default::default());
                         }
-                        Ok(res) if res.status() == 401 => {
-                            set_is_saving.set(false);
-                            set_auth_expired.set(true);
-                        }
-                        _ => {
-                            set_is_saving.set(false);
-                            set_save_message.set(Some("Failed to upload media. Check folder selection.".to_string()));
-                        }
-                    },
+                    }
+                    Ok(resp) if resp.status() == 401 => {
+                        set_is_saving.set(false);
+                        set_auth_expired.set(true);
+                    }
+                    Ok(resp) => {
+                        set_is_saving.set(false);
+                        let err_text = resp.text().await.unwrap_or_else(|_| "Failed to save card".to_string());
+                        set_save_message.set(Some(err_text));
+                    }
                     Err(_) => {
                         set_is_saving.set(false);
-                        set_save_message.set(Some("Error initiating file upload.".to_string()));
+                        set_save_message.set(Some("Error sending request.".to_string()));
                     }
+                },
+                Err(_) => {
+                    set_is_saving.set(false);
+                    set_save_message.set(Some("Error initiating request.".to_string()));
                 }
-            });
-        }
+            }
+        });
     };
 
     view! {
-        <div class="max-w-3xl mx-auto space-y-6">
+        <div class="max-w-3xl mx-auto space-y-6 pb-12">
             <div class="flex items-center justify-between pb-4 border-b border-slate-800">
                 <div>
                     <h1 class="text-2xl font-bold text-white tracking-tight">
@@ -258,44 +265,38 @@ pub fn EditorPage() -> impl IntoView {
                     </h1>
                     <p class="text-xs text-slate-400 mt-1">
                         "Single-sided flashcard stored in Google Drive as "
-                        <code class="font-mono text-teal-400">"<card-name>/index.<ext>"</code>
+                        <code class="font-mono text-teal-400">"<card-name>/index.md"</code>
+                        " + optional "
+                        <code class="font-mono text-teal-400">"hero.<ext>"</code>
                     </p>
                 </div>
-                <div class="flex items-center gap-2">
-                    {move || if card_mode.get() == "text" {
-                        view! {
-                            <div class="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800">
-                                <button
-                                    type="button"
-                                    on:click=move |_| set_active_tab.set("edit")
-                                    class=move || {
-                                        if active_tab.get() == "edit" {
-                                            "px-3 py-1.5 text-xs font-semibold rounded-md bg-teal-400 text-slate-950 transition"
-                                        } else {
-                                            "px-3 py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:bg-slate-800 transition"
-                                        }
-                                    }
-                                >
-                                    "Edit Note"
-                                </button>
-                                <button
-                                    type="button"
-                                    on:click=move |_| set_active_tab.set("preview")
-                                    class=move || {
-                                        if active_tab.get() == "preview" {
-                                            "px-3 py-1.5 text-xs font-semibold rounded-md bg-teal-400 text-slate-950 transition"
-                                        } else {
-                                            "px-3 py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:bg-slate-800 transition"
-                                        }
-                                    }
-                                >
-                                    "Preview"
-                                </button>
-                            </div>
-                        }.into_view()
-                    } else {
-                        view! { <div /> }.into_view()
-                    }}
+                <div class="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800">
+                    <button
+                        type="button"
+                        on:click=move |_| set_active_tab.set("edit")
+                        class=move || {
+                            if active_tab.get() == "edit" {
+                                "px-3 py-1.5 text-xs font-semibold rounded-md bg-teal-400 text-slate-950 transition"
+                            } else {
+                                "px-3 py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:bg-slate-800 transition"
+                            }
+                        }
+                    >
+                        "Edit"
+                    </button>
+                    <button
+                        type="button"
+                        on:click=move |_| set_active_tab.set("preview")
+                        class=move || {
+                            if active_tab.get() == "preview" {
+                                "px-3 py-1.5 text-xs font-semibold rounded-md bg-teal-400 text-slate-950 transition"
+                            } else {
+                                "px-3 py-1.5 text-xs font-semibold rounded-md text-slate-300 hover:bg-slate-800 transition"
+                            }
+                        }
+                    >
+                        "Preview"
+                    </button>
                 </div>
             </div>
 
@@ -306,7 +307,7 @@ pub fn EditorPage() -> impl IntoView {
             }}
 
             {move || save_message.get().map(|msg| {
-                let is_ok = msg.contains("success");
+                let is_ok = msg.contains("success") || msg.contains("Saved");
                 let color_class = if is_ok {
                     "bg-emerald-950/60 border-emerald-800/80 text-emerald-300"
                 } else {
@@ -321,152 +322,172 @@ pub fn EditorPage() -> impl IntoView {
 
             <form on:submit=on_submit class="space-y-6">
                 <fieldset disabled=move || is_saving.get() class="space-y-6 disabled:opacity-60">
-                // Card Title (Folder Name)
-                <div>
-                    <label class="block text-xs font-semibold text-slate-300 mb-1">
-                        "Card Title (Folder Name in Drive)"
-                    </label>
-                    <input
-                        type="text"
-                        required
-                        placeholder="e.g. guitar-c-major-scale"
-                        prop:value=move || title.get()
-                        on:input=move |ev| set_title.set(event_target_value(&ev))
-                        class="w-full px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-800 focus:border-teal-500 text-white text-sm outline-none transition font-mono"
-                    />
-                </div>
 
-                // Card Type Choice: Text Note vs Media File
-                <div>
-                    <label class="block text-xs font-semibold text-slate-300 mb-2">"Card Content Type"</label>
-                    <div class="grid grid-cols-2 gap-3">
-                        <button
-                            type="button"
-                            on:click=move |_| set_card_mode.set("text")
-                            class=move || {
-                                if card_mode.get() == "text" {
-                                    "p-3 rounded-xl border border-teal-500 bg-teal-950/20 text-left transition flex items-center gap-3"
-                                } else {
-                                    "p-3 rounded-xl border border-slate-800 bg-slate-900/60 text-left hover:border-slate-700 transition flex items-center gap-3"
-                                }
-                            }
-                        >
-                            <span class="text-2xl">"📝"</span>
-                            <div>
-                                <div class="text-sm font-semibold text-white">"Text Note"</div>
-                                <div class="text-xs text-slate-400">"Markdown file (index.md)"</div>
-                            </div>
-                        </button>
+                // Edit Tab
+                <div class=move || if active_tab.get() == "edit" { "space-y-6" } else { "hidden" }>
+                    // Card Title
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-300 mb-1">
+                            "Card Title (Folder Name)"
+                        </label>
+                        <input
+                            type="text"
+                            required
+                            placeholder="e.g. guitar-c-major-scale"
+                            prop:value=move || title.get()
+                            on:input=move |ev| set_title.set(event_target_value(&ev))
+                            class="w-full px-3.5 py-2 rounded-lg bg-slate-900 border border-slate-800 focus:border-teal-500 text-white text-sm outline-none transition font-mono"
+                        />
+                    </div>
 
-                        <button
-                            type="button"
-                            on:click=move |_| set_card_mode.set("media")
-                            class=move || {
-                                if card_mode.get() == "media" {
-                                    "p-3 rounded-xl border border-teal-500 bg-teal-950/20 text-left transition flex items-center gap-3"
+                    // Hero Media (Optional)
+                    <div class="space-y-3 p-4 rounded-xl bg-slate-900/40 border border-slate-800">
+                        <div class="flex items-center justify-between">
+                            <label class="block text-xs font-semibold text-slate-300">
+                                "Hero Media (Optional — Audio, Video, or Image)"
+                            </label>
+                            {move || if active_hero_url().is_some() {
+                                view! {
+                                    <button
+                                        type="button"
+                                        on:click=on_remove_hero
+                                        class="text-rose-400 hover:text-rose-300 text-xs font-semibold transition"
+                                    >
+                                        "Remove Hero"
+                                    </button>
+                                }.into_view()
+                            } else {
+                                view! { <></> }.into_view()
+                            }}
+                        </div>
+
+                        <input
+                            type="file"
+                            accept="audio/*,video/*,image/*"
+                            node_ref=file_input_ref
+                            on:change=on_file_change
+                            class="block w-full text-xs text-slate-400 file:mr-4 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-teal-400 file:text-slate-950 hover:file:bg-teal-300 file:cursor-pointer cursor-pointer bg-slate-900 border border-slate-800 rounded-lg p-1.5"
+                        />
+
+                        {move || {
+                            if let Some(src) = active_hero_url() {
+                                let source_label = if selected_file.get().is_some() {
+                                    "Local File".to_string()
                                 } else {
-                                    "p-3 rounded-xl border border-slate-800 bg-slate-900/60 text-left hover:border-slate-700 transition flex items-center gap-3"
-                                }
+                                    existing_hero_filename.get().unwrap_or_else(|| "Current Drive Hero".to_string())
+                                };
+                                let ctype = media_type.get().unwrap_or(CardType::Audio);
+
+                                view! {
+                                    <div class="mt-3 p-3 rounded-lg bg-slate-950/80 border border-slate-800 space-y-2">
+                                        <div class="flex items-center justify-between text-[11px] text-slate-400">
+                                            <span class="text-teal-300 font-medium">"Attached Hero"</span>
+                                            <span class="font-mono">{source_label}</span>
+                                        </div>
+                                        <div class="flex justify-center items-center py-2">
+                                            {match ctype {
+                                                CardType::Audio => view! {
+                                                    <audio controls=true class="w-full max-w-md" src=src />
+                                                }.into_view(),
+                                                CardType::Video => view! {
+                                                    <video controls=true class="max-h-[40vh] w-full rounded" src=src />
+                                                }.into_view(),
+                                                CardType::Image => view! {
+                                                    <img class="max-h-[40vh] rounded object-contain mx-auto" src=src alt="Hero Preview" />
+                                                }.into_view(),
+                                                CardType::Text => view! { <></> }.into_view(),
+                                            }}
+                                        </div>
+                                    </div>
+                                }.into_view()
+                            } else {
+                                view! { <></> }.into_view()
                             }
-                        >
-                            <span class="text-2xl">"🎬"</span>
-                            <div>
-                                <div class="text-sm font-semibold text-white">"Media File"</div>
-                                <div class="text-xs text-slate-400">"Audio, Video, or Image"</div>
-                            </div>
-                        </button>
+                        }}
+                    </div>
+
+                    // Note Content (Markdown)
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="block text-xs font-semibold text-slate-300">
+                                "Note Content (Markdown — index.md)"
+                            </label>
+                            <span class="text-[11px] text-slate-500">"Optional when hero media is attached"</span>
+                        </div>
+                        <textarea
+                            rows="10"
+                            placeholder="Write your markdown note here..."
+                            prop:value=move || text_content.get()
+                            on:input=move |ev| set_text_content.set(event_target_value(&ev))
+                            class="w-full p-3.5 rounded-lg bg-slate-900 border border-slate-800 focus:border-teal-500 text-white text-sm outline-none transition font-mono resize-y"
+                        />
                     </div>
                 </div>
 
-                // Content Panel depending on mode
-                {move || {
-                    if card_mode.get() == "text" {
-                        if active_tab.get() == "edit" {
-                            view! {
-                                <div>
-                                    <label class="block text-xs font-semibold text-slate-300 mb-1">"Note Content (Markdown)"</label>
-                                    <textarea
-                                        rows="10"
-                                        required
-                                        placeholder="Write your note or flashcard content here..."
-                                        prop:value=move || text_content.get()
-                                        on:input=move |ev| set_text_content.set(event_target_value(&ev))
-                                        class="w-full p-3.5 rounded-lg bg-slate-900 border border-slate-800 focus:border-teal-500 text-white text-sm outline-none transition font-mono resize-y"
-                                    />
-                                </div>
-                            }.into_view()
-                        } else {
-                            let preview = render_markdown(&text_content.get());
-                            view! {
-                                <div class="p-6 rounded-xl bg-slate-900/60 border border-slate-800 min-h-[240px]">
-                                    <h3 class="text-xs font-mono uppercase tracking-wider text-teal-400 mb-3">"Rendered Note Preview"</h3>
-                                    <div class="prose prose-invert max-w-none text-slate-200" inner_html=preview />
-                                </div>
-                            }.into_view()
-                        }
-                    } else {
-                        // Media file upload & live local preview
-                        let active_media_url = preview_url.get().or_else(|| existing_media_url.get());
-                        let cur_ctype = media_type.get();
-
-                        view! {
-                            <div class="space-y-4">
-                                <div>
-                                    <label class="block text-xs font-semibold text-slate-300 mb-1">
-                                        "Select Media File (Audio, Video, or Image)"
-                                    </label>
-                                    <input
-                                        type="file"
-                                        accept="audio/*,video/*,image/*"
-                                        on:change=on_file_change
-                                        class="block w-full text-xs text-slate-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-teal-400 file:text-slate-950 hover:file:bg-teal-300 file:cursor-pointer cursor-pointer bg-slate-900 border border-slate-800 rounded-lg p-2"
-                                    />
-                                    <p class="text-[11px] text-slate-500 mt-1">
-                                        "No file size limit. Uploaded directly to your Google Drive card folder on save."
-                                    </p>
-                                </div>
-
-                                // Live Preview
-                                {if let Some(src) = active_media_url {
-                                    view! {
-                                        <div class="p-5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3">
-                                            <div class="flex items-center justify-between text-xs text-slate-400">
-                                                <span class="font-semibold text-teal-300">"Live Local Preview"</span>
-                                                <span class="font-mono text-slate-500">
-                                                    {if selected_file.get().is_some() { "Local File" } else { "Current Drive Media" }}
-                                                </span>
-                                            </div>
-
-                                            <div class="flex justify-center items-center py-4 bg-slate-950/60 rounded-lg">
-                                                {match cur_ctype {
-                                                    Some(CardType::Audio) => view! {
-                                                        <audio controls=true class="w-full max-w-md" src=src />
-                                                    }.into_view(),
-                                                    Some(CardType::Video) => view! {
-                                                        <video controls=true class="max-h-[50vh] w-full rounded" src=src />
-                                                    }.into_view(),
-                                                    Some(CardType::Image) => view! {
-                                                        <img class="max-h-[50vh] rounded object-contain mx-auto" src=src alt="Preview" />
-                                                    }.into_view(),
-                                                    _ => view! {
-                                                        // Fallback attempt with video / audio
-                                                        <video controls=true class="max-h-[50vh] w-full rounded" src=src />
-                                                    }.into_view(),
-                                                }}
-                                            </div>
-                                        </div>
-                                    }.into_view()
-                                } else {
-                                    view! {
-                                        <div class="text-center py-12 border-2 border-dashed border-slate-800 rounded-xl text-slate-500 text-xs">
-                                            "Select an audio or video file above to view live preview"
-                                        </div>
-                                    }.into_view()
+                // Preview Tab
+                <div class=move || if active_tab.get() == "preview" { "space-y-6" } else { "hidden" }>
+                    <div class="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-6 shadow-xl">
+                        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                            <h2 class="text-lg font-bold text-white">{move || title.get()}</h2>
+                            <span class="text-xs font-mono px-2.5 py-1 rounded-full bg-teal-500/10 text-teal-400 border border-teal-500/20">
+                                {move || {
+                                    if let Some(ctype) = media_type.get() {
+                                        format!("{} {}", ctype.icon(), ctype.label())
+                                    } else {
+                                        "📝 Text Note".to_string()
+                                    }
                                 }}
-                            </div>
-                        }.into_view()
-                    }
-                }}
+                            </span>
+                        </div>
+
+                        // Hero Media in Preview
+                        {move || {
+                            if let Some(src) = active_hero_url() {
+                                let ctype = media_type.get().unwrap_or(CardType::Audio);
+                                match ctype {
+                                    CardType::Audio => view! {
+                                        <div class="flex flex-col items-center justify-center p-6 bg-slate-950/60 rounded-xl border border-slate-800 space-y-3">
+                                            <div class="text-3xl">"🎵"</div>
+                                            <audio controls=true class="w-full max-w-md" src=src />
+                                        </div>
+                                    }.into_view(),
+                                    CardType::Video => view! {
+                                        <div class="flex justify-center bg-black rounded-xl overflow-hidden border border-slate-800">
+                                            <video controls=true class="w-full max-h-[60vh]" src=src />
+                                        </div>
+                                    }.into_view(),
+                                    CardType::Image => view! {
+                                        <div class="flex justify-center py-2 bg-slate-950/40 rounded-xl border border-slate-800/60">
+                                            <img src=src alt="Hero" class="max-w-full max-h-[60vh] rounded-lg object-contain" />
+                                        </div>
+                                    }.into_view(),
+                                    CardType::Text => view! { <></> }.into_view(),
+                                }
+                            } else {
+                                view! { <></> }.into_view()
+                            }
+                        }}
+
+                        // Markdown Note in Preview
+                        {move || {
+                            let content = text_content.get();
+                            if !content.trim().is_empty() {
+                                let html = render_markdown(&content);
+                                view! {
+                                    <div class="prose prose-invert max-w-none text-slate-100 text-base leading-relaxed" inner_html=html />
+                                }.into_view()
+                            } else if active_hero_url().is_none() {
+                                view! {
+                                    <div class="text-center py-12 text-slate-500 text-xs font-mono">
+                                        "Empty card — add hero media or markdown note in Edit tab."
+                                    </div>
+                                }.into_view()
+                            } else {
+                                view! { <></> }.into_view()
+                            }
+                        }}
+                    </div>
+                </div>
 
                 <div class="flex items-center justify-between pt-4 border-t border-slate-800">
                     <div>
@@ -496,7 +517,7 @@ pub fn EditorPage() -> impl IntoView {
                             disabled=move || is_saving.get()
                             class="px-6 py-2.5 text-xs font-bold rounded-lg bg-teal-400 hover:bg-teal-300 disabled:opacity-50 text-slate-950 transition shadow-md shadow-teal-500/10"
                         >
-                            {move || if is_saving.get() { "Uploading & Saving..." } else { "Save Card to Drive" }}
+                            {move || if is_saving.get() { "Saving..." } else { "Save Card to Drive" }}
                         </button>
                     </div>
                 </div>

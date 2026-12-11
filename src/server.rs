@@ -154,61 +154,22 @@ mod ssr {
         Ok((jar, Json(card)))
     }
 
-    pub async fn save_text_card_handler(
-        jar: PrivateCookieJar,
-        Json(req): Json<SaveTextCardRequest>,
-    ) -> Result<(PrivateCookieJar, impl IntoResponse), (StatusCode, String)> {
-        let mut session = get_session(&jar)?;
-
-        // deck_folder_id is only needed when creating a new card (folder_id is None).
-        // When editing an existing card, save_text_card uses the provided folder_id directly.
-        let deck_folder_id = if req.folder_id.is_some() {
-            session.selected_folder_id.clone().unwrap_or_default()
-        } else {
-            session
-                .selected_folder_id
-                .as_ref()
-                .ok_or_else(|| (StatusCode::BAD_REQUEST, "No folder selected".to_string()))?
-                .clone()
-        };
-
-        let access_token = ensure_valid_access_token(&mut session)
-            .await
-            .map_err(|e| (StatusCode::UNAUTHORIZED, e))?;
-
-        let client = Client::new();
-        let saved_id = save_text_card(
-            &client,
-            &access_token,
-            &deck_folder_id,
-            req.folder_id.as_deref(),
-            &req.title,
-            &req.content,
-        )
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-
-        let jar = save_session_to_jar(jar, &session)
-            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-
-        Ok((jar, Json(serde_json::json!({ "id": saved_id }))))
-    }
-
-    pub async fn upload_media_card_handler(
+    pub async fn save_card_handler(
         jar: PrivateCookieJar,
         mut multipart: axum::extract::Multipart,
     ) -> Result<(PrivateCookieJar, impl IntoResponse), (StatusCode, String)> {
         let mut session = get_session(&jar)?;
-
         let access_token = ensure_valid_access_token(&mut session)
             .await
             .map_err(|e| (StatusCode::UNAUTHORIZED, e))?;
 
         let mut folder_id: Option<String> = None;
         let mut title = String::new();
-        let mut filename = String::new();
-        let mut mime_type = String::from("application/octet-stream");
-        let mut file_bytes = Vec::new();
+        let mut content = String::new();
+        let mut remove_hero = false;
+        let mut hero_bytes = Vec::new();
+        let mut hero_filename = String::new();
+        let mut hero_mime_type = String::from("application/octet-stream");
 
         while let Some(field) = multipart
             .next_field()
@@ -226,36 +187,50 @@ mod ssr {
                 "title" => {
                     title = field.text().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
                 }
-                "file" => {
+                "content" => {
+                    content = field.text().await.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+                }
+                "remove_hero" => {
+                    let val = field.text().await.unwrap_or_default();
+                    if val == "true" {
+                        remove_hero = true;
+                    }
+                }
+                "hero" => {
                     if let Some(fname) = field.file_name() {
-                        filename = fname.to_string();
+                        if !fname.is_empty() {
+                            hero_filename = fname.to_string();
+                        }
                     }
-                    if let Some(content_type) = field.content_type() {
-                        mime_type = content_type.to_string();
+                    if let Some(ctype) = field.content_type() {
+                        hero_mime_type = ctype.to_string();
                     }
-                    file_bytes = field
+                    let bytes = field
                         .bytes()
                         .await
                         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?
                         .to_vec();
+                    if !bytes.is_empty() {
+                        hero_bytes = bytes;
+                    }
                 }
                 _ => {}
             }
         }
 
-        if title.trim().is_empty() {
-            title = filename
-                .split('.')
-                .next()
-                .unwrap_or("media-card")
-                .to_string();
+        title = title.trim().to_string();
+        if title.is_empty() {
+            if !hero_filename.is_empty() {
+                title = hero_filename
+                    .rsplit_once('.')
+                    .map(|(stem, _)| stem)
+                    .unwrap_or(&hero_filename)
+                    .to_string();
+            } else {
+                return Err((StatusCode::BAD_REQUEST, "Title is required".to_string()));
+            }
         }
 
-        if file_bytes.is_empty() {
-            return Err((StatusCode::BAD_REQUEST, "No file uploaded".to_string()));
-        }
-
-        // deck_folder_id is only needed when creating a new card (folder_id is None).
         let deck_folder_id = if folder_id.is_some() {
             session.selected_folder_id.clone().unwrap_or_default()
         } else {
@@ -266,19 +241,35 @@ mod ssr {
                 .clone()
         };
 
+        let hero_upload = if !hero_bytes.is_empty() {
+            Some(crate::drive::ssr::HeroUpload {
+                original_filename: &hero_filename,
+                mime_type: &hero_mime_type,
+                data: &hero_bytes,
+            })
+        } else {
+            None
+        };
+
         let client = Client::new();
-        let saved_folder_id = save_media_card(
+        let saved_folder_id = save_card(
             &client,
             &access_token,
             &deck_folder_id,
             folder_id.as_deref(),
             &title,
-            &filename,
-            &mime_type,
-            &file_bytes,
+            &content,
+            remove_hero,
+            hero_upload,
         )
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(|e| {
+            if e.contains("Card must have") || e.contains("Unsupported hero media format") {
+                (StatusCode::BAD_REQUEST, e)
+            } else {
+                (StatusCode::INTERNAL_SERVER_ERROR, e)
+            }
+        })?;
 
         let jar = save_session_to_jar(jar, &session)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
