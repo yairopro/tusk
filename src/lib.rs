@@ -2,7 +2,6 @@ pub mod app;
 pub mod auth;
 pub mod components;
 pub mod drive;
-pub mod migrate;
 pub mod models;
 
 #[cfg(feature = "ssr")]

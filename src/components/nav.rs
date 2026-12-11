@@ -120,7 +120,6 @@ pub fn Sidebar(
                             status.is_authenticated.then(|| {
                                 view! {
                                     <div class="mt-auto pt-4 border-t border-slate-800 space-y-1">
-                                        <crate::migrate::MigrateButton />
                                         <FolderPicker
                                             api_key=status.google_api_key.clone()
                                             client_id=status.google_client_id.clone()
