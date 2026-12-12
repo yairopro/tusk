@@ -320,7 +320,29 @@ pub fn EditorPage() -> impl IntoView {
                 }
             })}
 
-            <form on:submit=on_submit class="space-y-6">
+            {move || {
+                if card_id().is_some() && existing_card.loading().get() {
+                    view! {
+                        <div class="py-16 flex flex-col items-center justify-center gap-3 text-slate-400">
+                            <div class="w-6 h-6 border-2 border-teal-400 border-t-transparent rounded-full animate-spin"></div>
+                            <span class="text-xs">"Loading card..."</span>
+                        </div>
+                    }.into_view()
+                } else {
+                    view! { <></> }.into_view()
+                }
+            }}
+
+            <form
+                on:submit=on_submit
+                class=move || {
+                    if card_id().is_some() && existing_card.loading().get() {
+                        "hidden"
+                    } else {
+                        "space-y-6"
+                    }
+                }
+            >
                 <fieldset disabled=move || is_saving.get() class="space-y-6 disabled:opacity-60">
 
                 // Edit Tab
