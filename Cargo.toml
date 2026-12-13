@@ -38,6 +38,9 @@ chrono = { version = "0.4", features = ["serde"] }
 urlencoding = "2.1"
 time = "0.3"
 
+[build-dependencies]
+syn = { version = "2", features = ["visit-mut"] }
+
 [features]
 hydrate = [
     "leptos/hydrate",
