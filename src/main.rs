@@ -2,6 +2,7 @@
 #[tokio::main]
 async fn main() {
     use axum::{
+        extract::DefaultBodyLimit,
         routing::{get, post},
         Router,
     };
@@ -46,7 +47,10 @@ async fn main() {
         .route("/api/folders", get(list_folders_handler))
         .route("/api/folders/create", post(create_folder_handler))
         .route("/api/cards", get(list_cards_handler))
-        .route("/api/cards/save", post(save_card_handler))
+        .route(
+            "/api/cards/save",
+            post(save_card_handler).layer(DefaultBodyLimit::max(100 * 1024 * 1024)),
+        )
         .route("/api/cards/:card_id", get(get_card_handler).delete(delete_card_handler))
         .route("/api/folder/select", post(select_folder_handler))
         .route("/api/media/file/:file_id", get(media_proxy_handler))
